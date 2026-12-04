@@ -24,6 +24,9 @@ from lvmsurveysim.utils.plot import __MOLLWEIDE_ORIGIN__, get_axes, transform_pa
 
 numpy.seterr(invalid='raise')
 
+# science exposures changed from 900 s to 1500 s on MJD 61295
+__HIST_EXPTIME_SWITCH_JD__ = 2461295.5
+
 
 __all__ = ['Simulator']
 
@@ -154,13 +157,20 @@ class Simulator(object):
         if self.hist is not None:
             hist = astropy.table.Table.read(self.hist+".fits")
             tdb = self.tiledb.tile_table
+            # each history row is one dither. Credit it with the tile DB's single-exposure
+            # time (the common divisor of its exposure times) rather than its actual
+            # length, so tiles finished with the shorter early exposures stay finished
+            dither_credit = numpy.gcd.reduce(numpy.concatenate(
+                [tdb['total_exptime'].data, tdb['visit_exptime'].data]).astype(int))
             for h in hist:
                 tidx = numpy.where(tdb['tile_id'].data == h["tile_id"])[0]
                 if len(tidx) == 0:
                     # it's a disabled tile, edge case, ignore it
                     continue
                 tidx = tidx[0]
-                observed[tidx] += 900
+                observed[tidx] += dither_credit
+                # actual exposure time of this row, for the schedule's time accounting
+                hist_exptime = 1500 if h['jd'] >= __HIST_EXPTIME_SWITCH_JD__ else 900
                 target_index = tdb['target_index'].data[tidx]
                 target_name = self.targets[target_index].name
                 groups = self.targets[target_index].groups
@@ -182,8 +192,8 @@ class Simulator(object):
                                          shadow_height= h['hz'],
                                          dist_to_moon=5,
                                          lst=h['lst'],
-                                         exptime=900,
-                                         totaltime=900 * target_overhead)
+                                         exptime=hist_exptime,
+                                         totaltime=hist_exptime * target_overhead)
             begin_jd = int(numpy.max(hist["jd"]) + 1)
         else: 
             begin_jd = plan['JD']
