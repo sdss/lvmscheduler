@@ -157,18 +157,22 @@ class Simulator(object):
         if self.hist is not None:
             hist = astropy.table.Table.read(self.hist+".fits")
             tdb = self.tiledb.tile_table
-            # each history row is one dither. Credit it with the tile DB's single-exposure
-            # time (the common divisor of its exposure times) rather than its actual
-            # length, so tiles finished with the shorter early exposures stay finished
-            dither_credit = numpy.gcd.reduce(numpy.concatenate(
-                [tdb['total_exptime'].data, tdb['visit_exptime'].data]).astype(int))
+            # each history row is one dither. Credit it with its target's single-exposure
+            # time rather than its actual length, so tiles finished with the shorter
+            # early exposures stay finished
+            tile_targets = [self.targets[i] for i in tdb['target_index'].data]
+            dither_credit = numpy.array([t.exptime for t in tile_targets], dtype=float)
+            min_exposures = numpy.array([t.min_exposures for t in tile_targets])
+            if not numpy.allclose(tdb['visit_exptime'].data, dither_credit * min_exposures):
+                raise ValueError('visit_exptime in the tile DB does not equal exptime * min_exposures '
+                                 'in the targets file; they must agree to credit history dithers.')
             for h in hist:
                 tidx = numpy.where(tdb['tile_id'].data == h["tile_id"])[0]
                 if len(tidx) == 0:
                     # it's a disabled tile, edge case, ignore it
                     continue
                 tidx = tidx[0]
-                observed[tidx] += dither_credit
+                observed[tidx] += dither_credit[tidx]
                 # actual exposure time of this row, for the schedule's time accounting
                 hist_exptime = 1500 if h['jd'] >= __HIST_EXPTIME_SWITCH_JD__ else 900
                 target_index = tdb['target_index'].data[tidx]
